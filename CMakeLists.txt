@@ -1,0 +1,105 @@
+cmake_minimum_required(VERSION 3.20)
+project(SshHelper VERSION 1.0.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
+set(CMAKE_AUTOUIC ON)
+
+# Find Qt6
+find_package(Qt6 REQUIRED COMPONENTS
+    Core
+    Gui
+    Widgets
+    Network
+)
+
+# Find libssh2 - via vcpkg or system
+find_package(libssh2 CONFIG QUIET)
+if(NOT libssh2_FOUND)
+    # Try pkg-config
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(LIBSSH2 QUIET libssh2)
+    endif()
+    if(NOT LIBSSH2_FOUND)
+        # Manual fallback - set LIBSSH2_DIR
+        find_path(LIBSSH2_INCLUDE_DIR libssh2.h PATHS "$ENV{LIBSSH2_DIR}/include" "C:/libssh2/include")
+        find_library(LIBSSH2_LIBRARY NAMES ssh2 libssh2 PATHS "$ENV{LIBSSH2_DIR}/lib" "C:/libssh2/lib")
+        if(LIBSSH2_INCLUDE_DIR AND LIBSSH2_LIBRARY)
+            set(LIBSSH2_FOUND TRUE)
+            set(LIBSSH2_INCLUDE_DIRS ${LIBSSH2_INCLUDE_DIR})
+            set(LIBSSH2_LIBRARIES ${LIBSSH2_LIBRARY})
+        endif()
+    endif()
+endif()
+
+set(SOURCES
+    src/main.cpp
+    src/MainWindow.cpp
+    src/ssh/SshSession.cpp
+    src/ssh/SftpChannel.cpp
+    src/terminal/TerminalWidget.cpp
+    src/terminal/TerminalBuffer.cpp
+    src/terminal/AnsiParser.cpp
+    src/ui/SftpPanel.cpp
+    src/ui/TerminalListPanel.cpp
+    src/ui/CommandPanel.cpp
+    src/ui/SettingsDialog.cpp
+    src/ui/NewConnectionDialog.cpp
+    src/core/CommandManager.cpp
+    src/core/SessionManager.cpp
+    resources/resources.qrc
+)
+
+set(HEADERS
+    src/MainWindow.h
+    src/ssh/SshSession.h
+    src/ssh/SftpChannel.h
+    src/terminal/TerminalWidget.h
+    src/terminal/TerminalBuffer.h
+    src/terminal/AnsiParser.h
+    src/ui/SftpPanel.h
+    src/ui/TerminalListPanel.h
+    src/ui/CommandPanel.h
+    src/ui/SettingsDialog.h
+    src/ui/NewConnectionDialog.h
+    src/core/CommandManager.h
+    src/core/SessionManager.h
+)
+
+add_executable(${PROJECT_NAME} ${SOURCES} ${HEADERS})
+
+target_include_directories(${PROJECT_NAME} PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+
+# Link libssh2
+if(TARGET libssh2::libssh2_shared)
+    target_link_libraries(${PROJECT_NAME} PRIVATE libssh2::libssh2_shared)
+elseif(TARGET libssh2::libssh2_static)
+    target_link_libraries(${PROJECT_NAME} PRIVATE libssh2::libssh2_static)
+elseif(LIBSSH2_FOUND)
+    target_include_directories(${PROJECT_NAME} PRIVATE ${LIBSSH2_INCLUDE_DIRS})
+    target_link_libraries(${PROJECT_NAME} PRIVATE ${LIBSSH2_LIBRARIES})
+else()
+    message(STATUS "libssh2 not found; SSH features will be disabled.")
+    target_compile_definitions(${PROJECT_NAME} PRIVATE NO_LIBSSH2)
+endif()
+
+# Link Qt
+target_link_libraries(${PROJECT_NAME} PRIVATE
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Widgets
+    Qt6::Network
+)
+
+# Windows specific
+if(WIN32)
+    target_link_libraries(${PROJECT_NAME} PRIVATE ws2_32)
+    set_target_properties(${PROJECT_NAME} PROPERTIES
+        WIN32_EXECUTABLE TRUE
+    )
+endif()

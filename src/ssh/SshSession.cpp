@@ -1,0 +1,382 @@
+#include "SshSession.h"
+#include <QTimer>
+#include <QTcpSocket>
+#include <QHostAddress>
+#include <cstring>
+
+#ifdef Q_OS_WIN
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#pragma comment(lib, "ws2_32.lib")
+#else
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <unistd.h>
+#include <fcntl.h>
+#endif
+
+SshSession::SshSession(QObject *parent)
+    : QObject(parent)
+{
+    m_pollTimer = new QTimer(this);
+    m_pollTimer->setInterval(50); // Poll every 50ms
+    connect(m_pollTimer, &QTimer::timeout, this, &SshSession::pollChannel);
+}
+
+SshSession::~SshSession()
+{
+    disconnectFromHost();
+}
+
+void SshSession::initLibssh2()
+{
+#ifndef NO_LIBSSH2
+    static bool initialized = false;
+    if (!initialized) {
+        libssh2_init(0);
+        initialized = true;
+    }
+#endif
+}
+
+void SshSession::cleanupLibssh2()
+{
+#ifndef NO_LIBSSH2
+    if (m_sftp) {
+        libssh2_sftp_shutdown(m_sftp);
+        m_sftp = nullptr;
+    }
+    m_sftpOpen = false;
+
+    if (m_channel) {
+        libssh2_channel_free(m_channel);
+        m_channel = nullptr;
+    }
+    m_shellOpen = false;
+
+    if (m_session) {
+        libssh2_session_disconnect(m_session, "Normal shutdown");
+        libssh2_session_free(m_session);
+        m_session = nullptr;
+    }
+
+    if (m_socket >= 0) {
+#ifdef Q_OS_WIN
+        closesocket(m_socket);
+#else
+        close(m_socket);
+#endif
+        m_socket = -1;
+    }
+#endif
+}
+
+void SshSession::setState(State state)
+{
+    if (m_state != state) {
+        m_state = state;
+        emit stateChanged(state);
+    }
+}
+
+void SshSession::setError(const QString &error)
+{
+    m_lastError = error;
+    emit errorOccurred(error);
+}
+
+void SshSession::connectToHost(const QString &host, int port, const QString &username,
+                                const QString &password, const QString &keyFile)
+{
+    if (m_state != Disconnected) {
+        disconnectFromHost();
+    }
+
+    m_host = host;
+    m_port = port;
+    m_username = username;
+    m_password = password;
+    m_keyFile = keyFile;
+
+    setState(Connecting);
+    initLibssh2();
+
+#ifndef NO_LIBSSH2
+    // Resolve host
+    struct addrinfo hints{}, *res = nullptr;
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+
+    QString portStr = QString::number(port);
+    int rc = getaddrinfo(host.toUtf8().constData(), portStr.toUtf8().constData(), &hints, &res);
+    if (rc != 0 || !res) {
+        setError(QString("Cannot resolve host: %1").arg(host));
+        setState(Disconnected);
+        return;
+    }
+
+    // Create socket
+    m_socket = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+    if (m_socket < 0) {
+        freeaddrinfo(res);
+        setError("Cannot create socket");
+        setState(Disconnected);
+        return;
+    }
+
+    // Connect
+    rc = connect(m_socket, res->ai_addr, (int)res->ai_addrlen);
+    freeaddrinfo(res);
+
+    if (rc != 0) {
+#ifdef Q_OS_WIN
+        closesocket(m_socket);
+#else
+        close(m_socket);
+#endif
+        m_socket = -1;
+        setError(QString("Cannot connect to %1:%2").arg(host).arg(port));
+        setState(Disconnected);
+        return;
+    }
+
+    // Create SSH session
+    m_session = libssh2_session_init();
+    if (!m_session) {
+        setError("Cannot create SSH session");
+        setState(Disconnected);
+        return;
+    }
+
+    // Set non-blocking
+    libssh2_session_set_blocking(m_session, 1);
+
+    // Perform handshake
+    rc = libssh2_session_handshake(m_session, m_socket);
+    if (rc != 0) {
+        setError("SSH handshake failed");
+        cleanupLibssh2();
+        setState(Disconnected);
+        return;
+    }
+
+    // Authenticate
+    if (!keyFile.isEmpty()) {
+        // Key-based auth
+        const char *pubkey = nullptr;
+        QByteArray pubKeyFile = (keyFile + ".pub").toUtf8();
+        QByteArray privKeyFile = keyFile.toUtf8();
+
+        if (QFile::exists(keyFile + ".pub")) {
+            pubkey = pubKeyFile.constData();
+        }
+
+        rc = libssh2_userauth_publickey_fromfile(
+            m_session,
+            username.toUtf8().constData(),
+            pubkey,
+            privKeyFile.constData(),
+            password.toUtf8().constData()
+        );
+    } else {
+        // Password auth
+        rc = libssh2_userauth_password(
+            m_session,
+            username.toUtf8().constData(),
+            password.toUtf8().constData()
+        );
+    }
+
+    if (rc != 0) {
+        setError("Authentication failed");
+        cleanupLibssh2();
+        setState(Disconnected);
+        return;
+    }
+
+    // Set non-blocking for channel I/O
+    libssh2_session_set_blocking(m_session, 0);
+
+    setState(Connected);
+    emit connected();
+
+    // Open shell
+    openShell();
+
+    // Start polling
+    m_pollTimer->start();
+#else
+    setError("libssh2 not available - build with libssh2 support");
+    setState(Disconnected);
+#endif
+}
+
+void SshSession::disconnectFromHost()
+{
+    m_pollTimer->stop();
+    cleanupLibssh2();
+    setState(Disconnected);
+    emit disconnected();
+}
+
+bool SshSession::openShell()
+{
+#ifndef NO_LIBSSH2
+    if (!m_session || m_shellOpen)
+        return false;
+
+    // Temporarily set blocking for channel open
+    libssh2_session_set_blocking(m_session, 1);
+
+    m_channel = libssh2_channel_open_session(m_session);
+    if (!m_channel) {
+        setError("Cannot open channel");
+        libssh2_session_set_blocking(m_session, 0);
+        return false;
+    }
+
+    // Request PTY
+    if (libssh2_channel_request_pty_ex(m_channel, "xterm-256color", 14,
+                                        nullptr, 0, m_cols, m_rows, 0, 0) != 0) {
+        setError("Cannot request PTY");
+        libssh2_channel_free(m_channel);
+        m_channel = nullptr;
+        libssh2_session_set_blocking(m_session, 0);
+        return false;
+    }
+
+    // Request shell
+    if (libssh2_channel_shell(m_channel) != 0) {
+        setError("Cannot open shell");
+        libssh2_channel_free(m_channel);
+        m_channel = nullptr;
+        libssh2_session_set_blocking(m_session, 0);
+        return false;
+    }
+
+    // Back to non-blocking
+    libssh2_session_set_blocking(m_session, 0);
+    m_shellOpen = true;
+    return true;
+#else
+    return false;
+#endif
+}
+
+void SshSession::closeShell()
+{
+#ifndef NO_LIBSSH2
+    if (m_channel) {
+        libssh2_channel_close(m_channel);
+        libssh2_channel_free(m_channel);
+        m_channel = nullptr;
+    }
+    m_shellOpen = false;
+#endif
+}
+
+bool SshSession::writeShell(const QByteArray &data)
+{
+#ifndef NO_LIBSSH2
+    if (!m_channel || !m_shellOpen)
+        return false;
+
+    ssize_t written = 0;
+    ssize_t total = 0;
+    while (total < data.size()) {
+        written = libssh2_channel_write(m_channel, data.constData() + total, data.size() - total);
+        if (written < 0) {
+            if (written == LIBSSH2_ERROR_EAGAIN) {
+                continue;
+            }
+            setError("Write failed");
+            return false;
+        }
+        total += written;
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+
+void SshSession::resizeTerminal(int cols, int rows)
+{
+    m_cols = cols;
+    m_rows = rows;
+#ifndef NO_LIBSSH2
+    if (m_channel) {
+        libssh2_channel_request_pty_size(m_channel, cols, rows);
+    }
+#endif
+}
+
+void SshSession::pollChannel()
+{
+#ifndef NO_LIBSSH2
+    if (!m_channel || !m_shellOpen)
+        return;
+
+    char buf[4096];
+    ssize_t nread;
+
+    do {
+        nread = libssh2_channel_read(m_channel, buf, sizeof(buf));
+        if (nread > 0) {
+            emit dataReceived(QByteArray(buf, (int)nread));
+        } else if (nread < 0 && nread != LIBSSH2_ERROR_EAGAIN) {
+            if (nread != LIBSSH2_ERROR_EAGAIN) {
+                // Channel closed or error
+                m_pollTimer->stop();
+                closeShell();
+                setState(Disconnected);
+                emit disconnected();
+            }
+            break;
+        }
+    } while (nread > 0);
+
+    // Check if channel is EOF
+    if (libssh2_channel_eof(m_channel)) {
+        m_pollTimer->stop();
+        closeShell();
+        setState(Disconnected);
+        emit disconnected();
+    }
+#endif
+}
+
+bool SshSession::openSftp()
+{
+#ifndef NO_LIBSSH2
+    if (!m_session || m_sftpOpen)
+        return false;
+
+    libssh2_session_set_blocking(m_session, 1);
+    m_sftp = libssh2_sftp_init(m_session);
+    libssh2_session_set_blocking(m_session, 0);
+
+    if (!m_sftp) {
+        setError("Cannot open SFTP session");
+        return false;
+    }
+
+    m_sftpOpen = true;
+    return true;
+#else
+    return false;
+#endif
+}
+
+void SshSession::closeSftp()
+{
+#ifndef NO_LIBSSH2
+    if (m_sftp) {
+        libssh2_sftp_shutdown(m_sftp);
+        m_sftp = nullptr;
+    }
+    m_sftpOpen = false;
+#endif
+}

@@ -1,0 +1,78 @@
+# Build directories
+build/
+buld/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+compile_commands.json
+
+# CMake generated files
+CTestTestfile.cmake
+Testing/
+install_manifest.txt
+*.cmake.user
+
+# Qt generated files
+*_autogen/
+moc_*.cpp
+moc_*.h
+qrc_*.cpp
+ui_*.h
+*.qmlc
+*.jsc
+.qmake.stash
+qmake.cache
+object_script.*
+
+# Qt Creator local files
+*.pro.user
+*.pro.user.*
+*.creator.user
+*.creator.user.*
+CMakeLists.txt.user
+CMakeLists.txt.user.*
+.qtcreator/
+
+# C/C++ build outputs
+*.o
+*.obj
+*.lo
+*.a
+*.lib
+*.so
+*.so.*
+*.dylib
+*.dll
+*.exe
+*.out
+*.app/
+*.dSYM/
+
+# Debug and profiling files
+*.gcda
+*.gcno
+*.gcov
+*.profraw
+*.profdata
+core
+core.*
+
+# Editor and OS files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Local runtime data and secrets
+.env
+.env.*
+*.log
+settings.json
+sessions.json
+custom_commands.json
+history.json
