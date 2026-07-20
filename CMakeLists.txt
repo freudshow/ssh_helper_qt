@@ -15,16 +15,44 @@ find_package(Qt6 REQUIRED COMPONENTS
     Network
 )
 
-# Find libssh2 - via vcpkg or system
-find_package(libssh2 CONFIG QUIET)
-if(NOT libssh2_FOUND)
-    # Try pkg-config
+# Find libssh2 - prefer vendored source, then package managers/system installs
+set(SSHHELPER_LIBSSH2_TARGET "")
+set(SSHHELPER_VENDORED_LIBSSH2_DIR "${CMAKE_CURRENT_SOURCE_DIR}/3rd/libssh2")
+
+if(EXISTS "${SSHHELPER_VENDORED_LIBSSH2_DIR}/CMakeLists.txt")
+    set(BUILD_EXAMPLES OFF CACHE BOOL "Build libssh2 examples" FORCE)
+    set(BUILD_TESTING OFF CACHE BOOL "Build tests" FORCE)
+    set(CRYPTO_BACKEND OpenSSL CACHE STRING "libssh2 crypto backend" FORCE)
+    add_subdirectory("${SSHHELPER_VENDORED_LIBSSH2_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/3rd/libssh2")
+
+    if(TARGET libssh2::libssh2_shared)
+        set(SSHHELPER_LIBSSH2_TARGET libssh2::libssh2_shared)
+    elseif(TARGET libssh2::libssh2_static)
+        set(SSHHELPER_LIBSSH2_TARGET libssh2::libssh2_static)
+    elseif(TARGET libssh2_shared)
+        set(SSHHELPER_LIBSSH2_TARGET libssh2_shared)
+    elseif(TARGET libssh2_static)
+        set(SSHHELPER_LIBSSH2_TARGET libssh2_static)
+    elseif(TARGET ssh2)
+        set(SSHHELPER_LIBSSH2_TARGET ssh2)
+    endif()
+endif()
+
+if(NOT SSHHELPER_LIBSSH2_TARGET)
+    find_package(libssh2 CONFIG QUIET)
+    if(TARGET libssh2::libssh2_shared)
+        set(SSHHELPER_LIBSSH2_TARGET libssh2::libssh2_shared)
+    elseif(TARGET libssh2::libssh2_static)
+        set(SSHHELPER_LIBSSH2_TARGET libssh2::libssh2_static)
+    endif()
+endif()
+
+if(NOT SSHHELPER_LIBSSH2_TARGET)
     find_package(PkgConfig QUIET)
     if(PkgConfig_FOUND)
         pkg_check_modules(LIBSSH2 QUIET libssh2)
     endif()
     if(NOT LIBSSH2_FOUND)
-        # Manual fallback - set LIBSSH2_DIR
         find_path(LIBSSH2_INCLUDE_DIR libssh2.h PATHS "$ENV{LIBSSH2_DIR}/include" "C:/libssh2/include")
         find_library(LIBSSH2_LIBRARY NAMES ssh2 libssh2 PATHS "$ENV{LIBSSH2_DIR}/lib" "C:/libssh2/lib")
         if(LIBSSH2_INCLUDE_DIR AND LIBSSH2_LIBRARY)
@@ -76,10 +104,8 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 )
 
 # Link libssh2
-if(TARGET libssh2::libssh2_shared)
-    target_link_libraries(${PROJECT_NAME} PRIVATE libssh2::libssh2_shared)
-elseif(TARGET libssh2::libssh2_static)
-    target_link_libraries(${PROJECT_NAME} PRIVATE libssh2::libssh2_static)
+if(SSHHELPER_LIBSSH2_TARGET)
+    target_link_libraries(${PROJECT_NAME} PRIVATE ${SSHHELPER_LIBSSH2_TARGET})
 elseif(LIBSSH2_FOUND)
     target_include_directories(${PROJECT_NAME} PRIVATE ${LIBSSH2_INCLUDE_DIRS})
     target_link_libraries(${PROJECT_NAME} PRIVATE ${LIBSSH2_LIBRARIES})

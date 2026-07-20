@@ -2,6 +2,8 @@
 #include <QTimer>
 #include <QTcpSocket>
 #include <QHostAddress>
+#include <QByteArray>
+#include <cerrno>
 #include <cstring>
 
 #ifdef Q_OS_WIN
@@ -15,6 +17,7 @@
 #include <netdb.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <errno.h>
 #endif
 
 SshSession::SshSession(QObject *parent)
@@ -62,16 +65,54 @@ void SshSession::cleanupLibssh2()
         m_session = nullptr;
     }
 
-    if (m_socket >= 0) {
-#ifdef Q_OS_WIN
-        closesocket(m_socket);
-#else
-        close(m_socket);
-#endif
-        m_socket = -1;
-    }
+    closeSocket();
 #endif
 }
+
+void SshSession::closeSocket()
+{
+    if (m_socket < 0)
+        return;
+
+#ifdef Q_OS_WIN
+    closesocket(m_socket);
+#else
+    close(m_socket);
+#endif
+    m_socket = -1;
+}
+
+void SshSession::failConnection(const QString &error)
+{
+    m_pollTimer->stop();
+    setError(error);
+    cleanupLibssh2();
+    setState(Disconnected);
+}
+
+QString SshSession::socketErrorString() const
+{
+#ifdef Q_OS_WIN
+    return QString("socket error %1").arg(WSAGetLastError());
+#else
+    return QString::fromLocal8Bit(strerror(errno));
+#endif
+}
+
+#ifndef NO_LIBSSH2
+QString SshSession::libssh2ErrorString(const QString &fallback) const
+{
+    if (!m_session)
+        return fallback;
+
+    char *message = nullptr;
+    int rc = libssh2_session_last_error(m_session, &message, nullptr, 0);
+    if (rc == 0 || !message)
+        return fallback;
+
+    return QString("%1: %2").arg(fallback, QString::fromUtf8(message));
+}
+#endif
 
 void SshSession::setState(State state)
 {
@@ -103,6 +144,18 @@ void SshSession::connectToHost(const QString &host, int port, const QString &use
     setState(Connecting);
     initLibssh2();
 
+#ifdef Q_OS_WIN
+    static bool winsockInitialized = false;
+    if (!winsockInitialized) {
+        WSADATA data;
+        if (WSAStartup(MAKEWORD(2, 2), &data) != 0) {
+            failConnection("Cannot initialize WinSock");
+            return;
+        }
+        winsockInitialized = true;
+    }
+#endif
+
 #ifndef NO_LIBSSH2
     // Resolve host
     struct addrinfo hints{}, *res = nullptr;
@@ -112,8 +165,7 @@ void SshSession::connectToHost(const QString &host, int port, const QString &use
     QString portStr = QString::number(port);
     int rc = getaddrinfo(host.toUtf8().constData(), portStr.toUtf8().constData(), &hints, &res);
     if (rc != 0 || !res) {
-        setError(QString("Cannot resolve host: %1").arg(host));
-        setState(Disconnected);
+        failConnection(QString("Cannot resolve host %1: %2").arg(host, QString::fromLocal8Bit(gai_strerror(rc))));
         return;
     }
 
@@ -121,32 +173,26 @@ void SshSession::connectToHost(const QString &host, int port, const QString &use
     m_socket = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
     if (m_socket < 0) {
         freeaddrinfo(res);
-        setError("Cannot create socket");
-        setState(Disconnected);
+        failConnection(QString("Cannot create socket: %1").arg(socketErrorString()));
         return;
     }
 
     // Connect
-    rc = connect(m_socket, res->ai_addr, (int)res->ai_addrlen);
-    freeaddrinfo(res);
+    rc = ::connect(m_socket, res->ai_addr, (int)res->ai_addrlen);
 
     if (rc != 0) {
-#ifdef Q_OS_WIN
-        closesocket(m_socket);
-#else
-        close(m_socket);
-#endif
-        m_socket = -1;
-        setError(QString("Cannot connect to %1:%2").arg(host).arg(port));
-        setState(Disconnected);
+        QString error = socketErrorString();
+        freeaddrinfo(res);
+        closeSocket();
+        failConnection(QString("Cannot connect to %1:%2: %3").arg(host).arg(port).arg(error));
         return;
     }
+    freeaddrinfo(res);
 
     // Create SSH session
     m_session = libssh2_session_init();
     if (!m_session) {
-        setError("Cannot create SSH session");
-        setState(Disconnected);
+        failConnection("Cannot create SSH session");
         return;
     }
 
@@ -156,9 +202,7 @@ void SshSession::connectToHost(const QString &host, int port, const QString &use
     // Perform handshake
     rc = libssh2_session_handshake(m_session, m_socket);
     if (rc != 0) {
-        setError("SSH handshake failed");
-        cleanupLibssh2();
-        setState(Disconnected);
+        failConnection(libssh2ErrorString("SSH handshake failed"));
         return;
     }
 
@@ -190,22 +234,20 @@ void SshSession::connectToHost(const QString &host, int port, const QString &use
     }
 
     if (rc != 0) {
-        setError("Authentication failed");
-        cleanupLibssh2();
-        setState(Disconnected);
+        failConnection(libssh2ErrorString("Authentication failed"));
         return;
     }
 
     // Set non-blocking for channel I/O
     libssh2_session_set_blocking(m_session, 0);
 
+    if (!openShell()) {
+        failConnection(m_lastError.isEmpty() ? QString("Cannot open shell") : m_lastError);
+        return;
+    }
+
     setState(Connected);
     emit connected();
-
-    // Open shell
-    openShell();
-
-    // Start polling
     m_pollTimer->start();
 #else
     setError("libssh2 not available - build with libssh2 support");
@@ -232,7 +274,7 @@ bool SshSession::openShell()
 
     m_channel = libssh2_channel_open_session(m_session);
     if (!m_channel) {
-        setError("Cannot open channel");
+        setError(libssh2ErrorString("Cannot open channel"));
         libssh2_session_set_blocking(m_session, 0);
         return false;
     }
@@ -240,7 +282,7 @@ bool SshSession::openShell()
     // Request PTY
     if (libssh2_channel_request_pty_ex(m_channel, "xterm-256color", 14,
                                         nullptr, 0, m_cols, m_rows, 0, 0) != 0) {
-        setError("Cannot request PTY");
+        setError(libssh2ErrorString("Cannot request PTY"));
         libssh2_channel_free(m_channel);
         m_channel = nullptr;
         libssh2_session_set_blocking(m_session, 0);
@@ -249,7 +291,7 @@ bool SshSession::openShell()
 
     // Request shell
     if (libssh2_channel_shell(m_channel) != 0) {
-        setError("Cannot open shell");
+        setError(libssh2ErrorString("Cannot open shell"));
         libssh2_channel_free(m_channel);
         m_channel = nullptr;
         libssh2_session_set_blocking(m_session, 0);
@@ -283,17 +325,24 @@ bool SshSession::writeShell(const QByteArray &data)
     if (!m_channel || !m_shellOpen)
         return false;
 
-    ssize_t written = 0;
-    ssize_t total = 0;
+    qsizetype total = 0;
+    int eagainCount = 0;
     while (total < data.size()) {
-        written = libssh2_channel_write(m_channel, data.constData() + total, data.size() - total);
+        ssize_t written = libssh2_channel_write(m_channel, data.constData() + total, data.size() - total);
+        if (written == LIBSSH2_ERROR_EAGAIN) {
+            if (++eagainCount > 100)
+                return false;
+            QThread::msleep(1);
+            continue;
+        }
         if (written < 0) {
-            if (written == LIBSSH2_ERROR_EAGAIN) {
-                continue;
-            }
-            setError("Write failed");
+            setError(libssh2ErrorString("Write failed"));
             return false;
         }
+        if (written == 0)
+            return false;
+
+        eagainCount = 0;
         total += written;
     }
     return true;
@@ -327,13 +376,12 @@ void SshSession::pollChannel()
         if (nread > 0) {
             emit dataReceived(QByteArray(buf, (int)nread));
         } else if (nread < 0 && nread != LIBSSH2_ERROR_EAGAIN) {
-            if (nread != LIBSSH2_ERROR_EAGAIN) {
-                // Channel closed or error
-                m_pollTimer->stop();
-                closeShell();
-                setState(Disconnected);
-                emit disconnected();
-            }
+            QString error = libssh2ErrorString("Channel read failed");
+            m_pollTimer->stop();
+            closeShell();
+            setError(error);
+            setState(Disconnected);
+            emit disconnected();
             break;
         }
     } while (nread > 0);

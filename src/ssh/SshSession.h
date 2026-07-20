@@ -67,6 +67,13 @@ private:
     void setError(const QString &error);
     void initLibssh2();
     void cleanupLibssh2();
+    void closeSocket();
+    void failConnection(const QString &error);
+    QString socketErrorString() const;
+
+#ifndef NO_LIBSSH2
+    QString libssh2ErrorString(const QString &fallback) const;
+#endif
 
     State m_state = Disconnected;
     QString m_lastError;

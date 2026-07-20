@@ -149,6 +149,7 @@ void TerminalWidget::connectToHost()
         return;
     }
     m_buffer->clear();
+    m_sshSession->resizeTerminal(m_cols, m_rows);
     m_sshSession->connectToHost(m_sessionInfo.host, m_sessionInfo.port,
         m_sessionInfo.username, m_sessionInfo.password, m_sessionInfo.keyFile);
 }
@@ -517,8 +518,9 @@ void TerminalWidget::paintEvent(QPaintEvent *)
 void TerminalWidget::resizeEvent(QResizeEvent *)
 {
     recalcSize();
+    m_sshSession->resizeTerminal(m_cols, m_rows);
     m_scrollBar->setGeometry(width() - m_scrollBar->sizeHint().width(), 0,
-        m_scrollBar->sizeHint().width(), height());
+                             m_scrollBar->sizeHint().width(), height());
 }
 
 void TerminalWidget::keyPressEvent(QKeyEvent *event)
