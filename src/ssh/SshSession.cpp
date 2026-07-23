@@ -3,13 +3,13 @@
 #include <QTcpSocket>
 #include <QHostAddress>
 #include <QByteArray>
+#include <QDir>
 #include <cerrno>
 #include <cstring>
 
 #ifdef Q_OS_WIN
 #include <winsock2.h>
 #include <ws2tcpip.h>
-#pragma comment(lib, "ws2_32.lib")
 #else
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -71,15 +71,20 @@ void SshSession::cleanupLibssh2()
 
 void SshSession::closeSocket()
 {
+#ifdef Q_OS_WIN
+    if (m_socket == INVALID_SOCKET)
+        return;
+#else
     if (m_socket < 0)
         return;
+#endif
 
 #ifdef Q_OS_WIN
     closesocket(m_socket);
 #else
     close(m_socket);
 #endif
-    m_socket = -1;
+    m_socket = invalidSocket();
 }
 
 void SshSession::failConnection(const QString &error)
@@ -171,7 +176,11 @@ void SshSession::connectToHost(const QString &host, int port, const QString &use
 
     // Create socket
     m_socket = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+#ifdef Q_OS_WIN
+    if (m_socket == INVALID_SOCKET) {
+#else
     if (m_socket < 0) {
+#endif
         freeaddrinfo(res);
         failConnection(QString("Cannot create socket: %1").arg(socketErrorString()));
         return;
@@ -210,8 +219,8 @@ void SshSession::connectToHost(const QString &host, int port, const QString &use
     if (!keyFile.isEmpty()) {
         // Key-based auth
         const char *pubkey = nullptr;
-        QByteArray pubKeyFile = (keyFile + ".pub").toUtf8();
-        QByteArray privKeyFile = keyFile.toUtf8();
+        QByteArray pubKeyFile = QFile::encodeName(QDir::toNativeSeparators(keyFile + ".pub"));
+        QByteArray privKeyFile = QFile::encodeName(QDir::toNativeSeparators(keyFile));
 
         if (QFile::exists(keyFile + ".pub")) {
             pubkey = pubKeyFile.constData();

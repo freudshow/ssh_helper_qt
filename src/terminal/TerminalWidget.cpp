@@ -7,6 +7,7 @@
 #include <QClipboard>
 #include <QApplication>
 #include <QInputMethod>
+#include <QFontDatabase>
 #include <QHBoxLayout>
 #include <QVBoxLayout>
 
@@ -19,7 +20,7 @@ TerminalWidget::TerminalWidget(QWidget *parent)
     setMouseTracking(true);
 
     // Default font
-    m_font = QFont("Consolas", 12);
+    m_font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
     m_font.setStyleHint(QFont::Monospace);
     m_font.setFixedPitch(true);
 
@@ -135,11 +136,17 @@ void TerminalWidget::setSessionInfo(const SessionInfo &info)
         m_font = QFont(info.fontFamily, info.fontSize);
         m_font.setStyleHint(QFont::Monospace);
         m_font.setFixedPitch(true);
-        QFontMetrics fm(m_font);
-        m_charWidth = fm.horizontalAdvance('M');
-        m_charHeight = fm.height();
-        recalcSize();
+    } else {
+        m_font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+        m_font.setPointSize(info.fontSize);
+        m_font.setStyleHint(QFont::Monospace);
+        m_font.setFixedPitch(true);
     }
+
+    QFontMetrics fm(m_font);
+    m_charWidth = fm.horizontalAdvance('M');
+    m_charHeight = fm.height();
+    recalcSize();
 }
 
 void TerminalWidget::connectToHost()
@@ -648,7 +655,9 @@ void TerminalWidget::mousePressEvent(QMouseEvent *event)
         update();
     } else if (event->button() == Qt::MiddleButton) {
         // Middle-click paste from selection
-        QString text = QApplication::clipboard()->text(QClipboard::Selection);
+        QString text = QApplication::clipboard()->supportsSelection()
+            ? QApplication::clipboard()->text(QClipboard::Selection)
+            : QApplication::clipboard()->text();
         if (!text.isEmpty()) {
             sendData(text.toUtf8());
         }
@@ -678,7 +687,10 @@ void TerminalWidget::mouseReleaseEvent(QMouseEvent *event)
         // Copy selection to clipboard
         QString text = selectedText();
         if (!text.isEmpty()) {
-            QApplication::clipboard()->setText(text, QClipboard::Selection);
+            QApplication::clipboard()->setText(text);
+            if (QApplication::clipboard()->supportsSelection()) {
+                QApplication::clipboard()->setText(text, QClipboard::Selection);
+            }
         }
     }
 }

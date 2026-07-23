@@ -83,7 +83,12 @@ bool SftpChannel::downloadFile(const QString &remotePath, const QString &localPa
     ssize_t nread;
     qint64 total = 0;
 
-    while ((nread = libssh2_sftp_read(handle, buf, sizeof(buf))) > 0) {
+    while (true) {
+        nread = libssh2_sftp_read(handle, buf, sizeof(buf));
+        if (nread == LIBSSH2_ERROR_EAGAIN)
+            continue;
+        if (nread <= 0)
+            break;
         localFile.write(buf, nread);
         total += nread;
         emit transferProgress(total, -1);
@@ -128,6 +133,8 @@ bool SftpChannel::uploadFile(const QString &localPath, const QString &remotePath
         ssize_t nwritten = 0;
         while (nwritten < nread) {
             ssize_t rc = libssh2_sftp_write(handle, buf + nwritten, nread - nwritten);
+            if (rc == LIBSSH2_ERROR_EAGAIN)
+                continue;
             if (rc < 0) {
                 libssh2_sftp_close(handle);
                 emit errorOccurred("Write failed");
@@ -228,7 +235,12 @@ QString SftpChannel::readFile(const QString &remotePath)
     char buf[32768];
     ssize_t nread;
 
-    while ((nread = libssh2_sftp_read(handle, buf, sizeof(buf))) > 0) {
+    while (true) {
+        nread = libssh2_sftp_read(handle, buf, sizeof(buf));
+        if (nread == LIBSSH2_ERROR_EAGAIN)
+            continue;
+        if (nread <= 0)
+            break;
         data.append(buf, (int)nread);
     }
 

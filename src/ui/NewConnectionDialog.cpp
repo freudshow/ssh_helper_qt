@@ -8,6 +8,8 @@
 #include <QLabel>
 #include <QHBoxLayout>
 #include <QMessageBox>
+#include <QDir>
+#include <QStandardPaths>
 
 NewConnectionDialog::NewConnectionDialog(QWidget *parent)
     : QDialog(parent)
@@ -161,8 +163,9 @@ void NewConnectionDialog::setSessionInfo(const SessionInfo &info)
 
 void NewConnectionDialog::onBrowseKey()
 {
+    QString sshDir = QDir(QStandardPaths::writableLocation(QStandardPaths::HomeLocation)).filePath(".ssh");
     QString path = QFileDialog::getOpenFileName(this, "Select Private Key",
-        QDir::homePath() + "/.ssh", "All Files (*)");
+        sshDir, "All Files (*)");
     if (!path.isEmpty()) {
         m_keyFileEdit->setText(path);
     }

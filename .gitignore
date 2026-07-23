@@ -7,12 +7,15 @@ CMakeCache.txt
 cmake_install.cmake
 Makefile
 compile_commands.json
+.qt/
 
 # CMake generated files
 CTestTestfile.cmake
 Testing/
 install_manifest.txt
 *.cmake.user
+CPackConfig.cmake
+CPackSourceConfig.cmake
 
 # Third-party source trees are tracked under 3rd/.
 # Build third-party code only through the top-level build directory.
@@ -20,6 +23,13 @@ install_manifest.txt
 3rd/**/cmake-build-*/
 3rd/**/CMakeFiles/
 3rd/**/CMakeCache.txt
+3rd/**/cmake_install.cmake
+3rd/**/*-config.cmake
+3rd/**/*-config-version.cmake
+3rd/**/*-targets.cmake
+3rd/**/*.pc
+3rd/**/Makefile*.cmake
+3rd/libssh2/src/libssh2_config.h
 
 # Qt generated files
 *_autogen/

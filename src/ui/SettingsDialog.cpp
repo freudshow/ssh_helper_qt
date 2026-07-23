@@ -5,6 +5,7 @@
 #include <QDialogButtonBox>
 #include <QGroupBox>
 #include <QSettings>
+#include <QFontDatabase>
 
 SettingsDialog::SettingsDialog(QWidget *parent)
     : QDialog(parent)
@@ -88,7 +89,8 @@ void SettingsDialog::loadSettings()
 {
     QSettings settings;
     m_maxHistorySpin->setValue(CommandManager::instance()->maxHistorySize());
-    m_fontCombo->setCurrentFont(QFont(settings.value("terminal/font", "Consolas").toString()));
+    const QString defaultFixedFont = QFontDatabase::systemFont(QFontDatabase::FixedFont).family();
+    m_fontCombo->setCurrentFont(QFont(settings.value("terminal/font", defaultFixedFont).toString()));
     m_fontSizeSpin->setValue(settings.value("terminal/fontSize", 12).toInt());
     m_scrollbackSpin->setValue(settings.value("terminal/scrollback", 10000).toInt());
     m_shellCombo->setCurrentText(settings.value("terminal/shell", "bash").toString());

@@ -6,6 +6,10 @@
 #include <QTimer>
 #include <QFile>
 
+#ifdef Q_OS_WIN
+#include <winsock2.h>
+#endif
+
 #ifndef NO_LIBSSH2
 #include <libssh2.h>
 #include <libssh2_sftp.h>
@@ -88,7 +92,23 @@ private:
     int m_cols = 80;
     int m_rows = 24;
 
-    int m_socket = -1;
+    using SocketType =
+#ifdef Q_OS_WIN
+        SOCKET;
+#else
+        int;
+#endif
+
+    static constexpr SocketType invalidSocket() noexcept
+    {
+#ifdef Q_OS_WIN
+        return INVALID_SOCKET;
+#else
+        return -1;
+#endif
+    }
+
+    SocketType m_socket = invalidSocket();
 
 #ifndef NO_LIBSSH2
     LIBSSH2_SESSION *m_session = nullptr;

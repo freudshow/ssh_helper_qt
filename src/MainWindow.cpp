@@ -10,6 +10,7 @@
 #include <QDockWidget>
 #include <QVBoxLayout>
 #include <QInputDialog>
+#include <QKeySequence>
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
@@ -83,10 +84,10 @@ void MainWindow::setupMenuBar()
 
     // File menu
     auto *fileMenu = menuBar->addMenu("&File");
-    fileMenu->addAction("&New Connection...", QKeySequence("Ctrl+N"), this, &MainWindow::onNewConnection);
+    fileMenu->addAction("&New Connection...", QKeySequence::New, this, &MainWindow::onNewConnection);
     fileMenu->addAction("&Quick Connect...", QKeySequence("Ctrl+Shift+N"), this, &MainWindow::onQuickConnect);
     fileMenu->addSeparator();
-    fileMenu->addAction("E&xit", QKeySequence("Alt+F4"), this, &QWidget::close);
+    fileMenu->addAction("E&xit", QKeySequence::Quit, this, &QWidget::close);
 
     // Session menu
     auto *sessionMenu = menuBar->addMenu("&Session");
@@ -106,22 +107,22 @@ void MainWindow::setupMenuBar()
         }
     });
     sessionMenu->addSeparator();
-    sessionMenu->addAction("Close Tab", QKeySequence("Ctrl+W"), [this]() {
+    sessionMenu->addAction("Close Tab", QKeySequence::Close, [this]() {
         int idx = m_tabWidget->currentIndex();
         if (idx >= 0) m_sessionManager->closeSession(idx);
     });
 
     // Edit menu
     auto *editMenu = menuBar->addMenu("&Edit");
-    editMenu->addAction("&Copy", QKeySequence("Ctrl+C"), [this]() {
+    editMenu->addAction("&Copy", QKeySequence::Copy, [this]() {
         auto *t = m_sessionManager->currentTerminal();
         if (t) t->copySelection();
     });
-    editMenu->addAction("&Paste", QKeySequence("Ctrl+V"), [this]() {
+    editMenu->addAction("&Paste", QKeySequence::Paste, [this]() {
         auto *t = m_sessionManager->currentTerminal();
         if (t) t->pasteClipboard();
     });
-    editMenu->addAction("Select &All", QKeySequence("Ctrl+A"), [this]() {
+    editMenu->addAction("Select &All", QKeySequence::SelectAll, [this]() {
         auto *t = m_sessionManager->currentTerminal();
         if (t) t->selectAll();
     });
