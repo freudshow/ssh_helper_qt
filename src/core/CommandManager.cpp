@@ -2,6 +2,7 @@
 #include <QJsonDocument>
 #include <QFile>
 #include <QDir>
+#include <QUuid>
 #include <QStandardPaths>
 
 CommandManager* CommandManager::s_instance = nullptr;
@@ -22,13 +23,14 @@ CommandManager* CommandManager::instance()
 
 void CommandManager::addToHistory(const QString &cmd)
 {
-    if (cmd.trimmed().isEmpty())
+    const QString normalizedCmd = cmd.trimmed();
+    if (normalizedCmd.isEmpty())
         return;
 
     // Remove duplicate if exists
-    m_history.removeAll(cmd);
+    m_history.removeAll(normalizedCmd);
     // Add to front
-    m_history.prepend(cmd);
+    m_history.prepend(normalizedCmd);
     // Trim to max size
     while (m_history.size() > m_maxHistory) {
         m_history.removeLast();
@@ -103,33 +105,65 @@ QStringList CommandManager::getCategories() const
 
 void CommandManager::addSession(const SessionInfo &session)
 {
+    saveSession(session);
+}
+
+SessionInfo CommandManager::saveSession(SessionInfo session)
+{
+    if (session.id.isEmpty()) {
+        session.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    }
+
+    for (int i = 0; i < m_sessions.size(); ++i) {
+        if (m_sessions[i].id == session.id) {
+            m_sessions[i] = session;
+            saveSessions();
+            emit sessionsChanged();
+            return session;
+        }
+    }
+
     m_sessions.append(session);
     saveSessions();
     emit sessionsChanged();
+    return session;
 }
 
-void CommandManager::removeSession(const QString &name)
+bool CommandManager::removeSession(const QString &id)
 {
+    if (id.isEmpty()) {
+        return false;
+    }
+
     for (int i = 0; i < m_sessions.size(); ++i) {
-        if (m_sessions[i].name == name) {
+        if (m_sessions[i].id == id) {
             m_sessions.removeAt(i);
-            break;
+            saveSessions();
+            emit sessionsChanged();
+            return true;
         }
     }
-    saveSessions();
-    emit sessionsChanged();
+
+    return false;
 }
 
-void CommandManager::updateSession(const QString &oldName, const SessionInfo &session)
+bool CommandManager::updateSession(const QString &id, SessionInfo session)
 {
+    if (id.isEmpty()) {
+        return false;
+    }
+
     for (int i = 0; i < m_sessions.size(); ++i) {
-        if (m_sessions[i].name == oldName) {
+        if (m_sessions[i].id == id) {
+            session.id = id;
             m_sessions[i] = session;
-            break;
+            saveSessions();
+            emit sessionsChanged();
+            return true;
         }
     }
-    saveSessions();
-    emit sessionsChanged();
+
+    return false;
 }
 
 QList<SessionInfo> CommandManager::getSessions() const
@@ -144,6 +178,54 @@ SessionInfo CommandManager::getSession(const QString &name) const
             return s;
     }
     return SessionInfo();
+}
+
+SessionInfo CommandManager::getSessionById(const QString &id) const
+{
+    if (id.isEmpty()) {
+        return SessionInfo();
+    }
+
+    for (const auto &s : m_sessions) {
+        if (s.id == id) {
+            return s;
+        }
+    }
+    return SessionInfo();
+}
+
+SessionInfo CommandManager::cloneSession(const QString &id)
+{
+    SessionInfo source = getSessionById(id);
+    if (source.id.isEmpty()) {
+        return SessionInfo();
+    }
+
+    SessionInfo clone = source;
+    clone.id.clear();
+    const QString displayName = !source.name.isEmpty()
+        ? source.name
+        : (!source.username.isEmpty() && !source.host.isEmpty()
+            ? source.username + "@" + source.host
+            : "Session");
+    const QString baseName = displayName + " Copy";
+    clone.name = baseName;
+    int suffix = 2;
+    while (true) {
+        bool nameInUse = false;
+        for (const auto &session : m_sessions) {
+            if (session.name == clone.name) {
+                nameInUse = true;
+                break;
+            }
+        }
+        if (!nameInUse) {
+            break;
+        }
+        clone.name = baseName + QString::number(suffix++);
+    }
+
+    return saveSession(clone);
 }
 
 void CommandManager::save()
@@ -197,6 +279,7 @@ void CommandManager::saveSessions()
     QJsonArray arr;
     for (const auto &s : m_sessions) {
         QJsonObject obj;
+        obj["id"] = s.id;
         obj["name"] = s.name;
         obj["host"] = s.host;
         obj["port"] = s.port;
@@ -222,9 +305,15 @@ void CommandManager::loadSessions()
     if (file.open(QFile::ReadOnly)) {
         QJsonArray arr = QJsonDocument::fromJson(file.readAll()).array();
         m_sessions.clear();
+        bool assignedIds = false;
         for (const auto &val : arr) {
             QJsonObject obj = val.toObject();
             SessionInfo s;
+            s.id = obj["id"].toString();
+            if (s.id.isEmpty()) {
+                s.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+                assignedIds = true;
+            }
             s.name = obj["name"].toString();
             s.host = obj["host"].toString();
             s.port = obj["port"].toInt(22);
@@ -236,6 +325,9 @@ void CommandManager::loadSessions()
             s.fontSize = obj["fontSize"].toInt(12);
             s.fontFamily = obj["fontFamily"].toString("Consolas");
             m_sessions.append(s);
+        }
+        if (assignedIds) {
+            saveSessions();
         }
     }
 }
@@ -298,7 +390,10 @@ void CommandManager::loadHistory()
         QJsonArray arr = QJsonDocument::fromJson(file.readAll()).array();
         m_history.clear();
         for (const auto &val : arr) {
-            m_history.append(val.toString());
+            const QString normalized = val.toString().trimmed();
+            if (!normalized.isEmpty() && !m_history.contains(normalized)) {
+                m_history.append(normalized);
+            }
         }
         // Trim if needed
         while (m_history.size() > m_maxHistory) {

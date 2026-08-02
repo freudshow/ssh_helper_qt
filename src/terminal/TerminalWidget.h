@@ -56,6 +56,7 @@ public:
 signals:
     void titleChanged(const QString &title);
     void connectionStateChanged(bool connected);
+    void errorOccurred(const QString &error);
     void commandEntered(const QString &cmd);
 
 protected:
@@ -96,7 +97,9 @@ private:
     int rowFromY(int y) const;
     void updateSelection();
     void scrollToBottom();
-    void detectAndRecordCommand();
+    void recordCommand(const QString &cmd);
+    void appendLocalInput(const QString &text);
+    void submitLocalInput();
 
     // Font metrics
     QFont m_font;
@@ -126,9 +129,8 @@ private:
     AnsiParser *m_parser;
     TerminalBuffer *m_buffer;
 
-    // Command detection
-    QString m_currentLine;
-    bool m_detectingCommand = false;
+    // Local command input tracking
+    QString m_inputLine;
 
     // Context menu
     QMenu *m_contextMenu;

@@ -29,6 +29,11 @@ private slots:
     void onSessionSelected(TerminalWidget *terminal);
     void onExecuteCommand(const QString &cmd);
     void onDuplicateSession(TerminalWidget *terminal);
+    void onConnectSession(const QString &id);
+    void onCloneSession(const QString &id);
+    void onEditSession(const QString &id);
+    void onRemoveSession(const QString &id);
+    void onCloseListedSession(TerminalWidget *terminal);
     void toggleSftpPanel();
     void toggleCommandPanel();
     void toggleTerminalList();

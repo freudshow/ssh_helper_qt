@@ -74,6 +74,7 @@ TerminalWidget::TerminalWidget(QWidget *parent)
         // Display error in terminal
         QByteArray errData = QString("\r\n\x1b[31m[Error] %1\x1b[0m\r\n").arg(err).toUtf8();
         onDataReceived(errData);
+        emit errorOccurred(err);
     });
 
     // Connect parser signals
@@ -113,8 +114,6 @@ void TerminalWidget::setupConnections()
     });
     connect(m_parser, &AnsiParser::carriageReturn, [this]() {
         m_buffer->carriageReturn();
-        // Detect command on CR (Enter pressed)
-        detectAndRecordCommand();
         update();
     });
     connect(m_parser, &AnsiParser::backspace, [this]() { m_buffer->backspace(); update(); });
@@ -183,8 +182,14 @@ void TerminalWidget::setFont(const QFont &font)
 
 void TerminalWidget::sendCommand(const QString &cmd)
 {
-    QByteArray data = (cmd + "\n").toUtf8();
-    sendData(data);
+    const QString command = cmd.trimmed();
+    if (command.isEmpty() || !m_sshSession->isShellOpen()) {
+        return;
+    }
+
+    recordCommand(command);
+    m_inputLine.clear();
+    sendData((command + "\n").toUtf8());
 }
 
 void TerminalWidget::sendData(const QByteArray &data)
@@ -325,26 +330,38 @@ void TerminalWidget::onCursorBlink()
     }
 }
 
-void TerminalWidget::detectAndRecordCommand()
+void TerminalWidget::recordCommand(const QString &cmd)
 {
-    // Get the current line text
-    QString line = m_buffer->lineText(m_buffer->cursorRow());
-    // Try to detect if this was a command line (contains $ or # prompt)
-    int promptEnd = -1;
-    for (int i = 0; i < line.length(); ++i) {
-        if (line[i] == '$' || line[i] == '#') {
-            promptEnd = i + 1;
-            break;
-        }
+    const QString command = cmd.trimmed();
+    if (command.isEmpty()) {
+        return;
     }
 
-    if (promptEnd >= 0) {
-        QString cmd = line.mid(promptEnd).trimmed();
-        if (!cmd.isEmpty()) {
-            CommandManager::instance()->addToHistory(cmd);
-            emit commandEntered(cmd);
+    CommandManager::instance()->addToHistory(command);
+    emit commandEntered(command);
+}
+
+void TerminalWidget::appendLocalInput(const QString &text)
+{
+    if (text.isEmpty()) {
+        return;
+    }
+
+    for (const QChar ch : text) {
+        if (ch == '\r' || ch == '\n') {
+            submitLocalInput();
+        } else {
+            m_inputLine.append(ch);
         }
     }
+}
+
+void TerminalWidget::submitLocalInput()
+{
+    if (m_sshSession->isShellOpen()) {
+        recordCommand(m_inputLine);
+    }
+    m_inputLine.clear();
 }
 
 void TerminalWidget::recalcSize()
@@ -539,10 +556,9 @@ void TerminalWidget::keyPressEvent(QKeyEvent *event)
 
     // Handle modifiers
     bool ctrl = event->modifiers() & Qt::ControlModifier;
-    bool shift = event->modifiers() & Qt::ShiftModifier;
-
     if (ctrl && event->key() == Qt::Key_C) {
-        copySelection();
+        m_inputLine.clear();
+        sendData("\x03");
         return;
     }
     if (ctrl && event->key() == Qt::Key_V) {
@@ -557,9 +573,13 @@ void TerminalWidget::keyPressEvent(QKeyEvent *event)
     switch (event->key()) {
     case Qt::Key_Return:
     case Qt::Key_Enter:
+        submitLocalInput();
         data = "\r";
         break;
     case Qt::Key_Backspace:
+        if (!m_inputLine.isEmpty()) {
+            m_inputLine.chop(1);
+        }
         data = "\x7f";
         break;
     case Qt::Key_Tab:
@@ -625,6 +645,9 @@ void TerminalWidget::keyPressEvent(QKeyEvent *event)
     default:
         if (ctrl) {
             int key = event->key();
+            if (key == Qt::Key_U) {
+                m_inputLine.clear();
+            }
             if (key >= Qt::Key_A && key <= Qt::Key_Z) {
                 char c = (char)(key - Qt::Key_A + 1);
                 data = QByteArray(1, c);
@@ -632,6 +655,13 @@ void TerminalWidget::keyPressEvent(QKeyEvent *event)
         } else {
             QString text = event->text();
             if (!text.isEmpty()) {
+                QString printableText;
+                for (const QChar ch : text) {
+                    if (ch.isPrint()) {
+                        printableText.append(ch);
+                    }
+                }
+                appendLocalInput(printableText);
                 data = text.toUtf8();
             }
         }
@@ -659,6 +689,7 @@ void TerminalWidget::mousePressEvent(QMouseEvent *event)
             ? QApplication::clipboard()->text(QClipboard::Selection)
             : QApplication::clipboard()->text();
         if (!text.isEmpty()) {
+            appendLocalInput(text);
             sendData(text.toUtf8());
         }
     }
@@ -721,6 +752,7 @@ void TerminalWidget::focusOutEvent(QFocusEvent *)
 void TerminalWidget::inputMethodEvent(QInputMethodEvent *event)
 {
     if (!event->commitString().isEmpty()) {
+        appendLocalInput(event->commitString());
         sendData(event->commitString().toUtf8());
     }
 }
@@ -768,6 +800,7 @@ void TerminalWidget::pasteClipboard()
 {
     QString text = QApplication::clipboard()->text();
     if (!text.isEmpty()) {
+        appendLocalInput(text);
         sendData(text.toUtf8());
     }
 }

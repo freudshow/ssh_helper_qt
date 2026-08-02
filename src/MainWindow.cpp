@@ -193,6 +193,16 @@ void MainWindow::setupConnections()
     connect(m_terminalListPanel, &TerminalListPanel::newSessionRequested, this, &MainWindow::onNewConnection);
     connect(m_terminalListPanel, &TerminalListPanel::duplicateSessionRequested,
             this, &MainWindow::onDuplicateSession);
+    connect(m_terminalListPanel, &TerminalListPanel::connectSessionRequested,
+            this, &MainWindow::onConnectSession);
+    connect(m_terminalListPanel, &TerminalListPanel::cloneSessionRequested,
+            this, &MainWindow::onCloneSession);
+    connect(m_terminalListPanel, &TerminalListPanel::editSessionRequested,
+            this, &MainWindow::onEditSession);
+    connect(m_terminalListPanel, &TerminalListPanel::removeSessionRequested,
+            this, &MainWindow::onRemoveSession);
+    connect(m_terminalListPanel, &TerminalListPanel::closeSessionRequested,
+            this, &MainWindow::onCloseListedSession);
 
     // Command panel
     connect(m_commandPanel, &CommandPanel::executeCommand, this, &MainWindow::onExecuteCommand);
@@ -203,6 +213,9 @@ void MainWindow::onNewConnection()
     NewConnectionDialog dlg(this);
     if (dlg.exec() == QDialog::Accepted) {
         SessionInfo info = dlg.sessionInfo();
+        if (!info.id.isEmpty()) {
+            info = CommandManager::instance()->saveSession(info);
+        }
         m_sessionManager->createSession(info);
     }
 }
@@ -212,6 +225,9 @@ void MainWindow::onQuickConnect()
     NewConnectionDialog dlg(this);
     if (dlg.exec() == QDialog::Accepted) {
         SessionInfo info = dlg.sessionInfo();
+        if (!info.id.isEmpty()) {
+            info = CommandManager::instance()->saveSession(info);
+        }
         m_sessionManager->createSession(info);
     }
 }
@@ -242,7 +258,12 @@ void MainWindow::onSessionCreated(TerminalWidget *terminal)
         // Update tab title
         for (int i = 0; i < m_tabWidget->count(); ++i) {
             if (m_tabWidget->widget(i) == terminal) {
-                m_tabWidget->setTabText(i, title);
+                const SessionInfo info = terminal->sessionInfo();
+                if (info.name.isEmpty() && !title.trimmed().isEmpty()) {
+                    m_tabWidget->setTabText(i, title);
+                } else if (info.name.isEmpty()) {
+                    m_tabWidget->setTabText(i, QString("%1@%2").arg(info.username, info.host));
+                }
                 break;
             }
         }
@@ -250,10 +271,9 @@ void MainWindow::onSessionCreated(TerminalWidget *terminal)
     connect(terminal, &TerminalWidget::connectionStateChanged, [this](bool connected) {
         m_connectionLabel->setText(connected ? "Connected" : "Disconnected");
     });
-    connect(terminal, &TerminalWidget::commandEntered, [](const QString &cmd) {
-        CommandManager::instance()->addToHistory(cmd);
+    connect(terminal, &TerminalWidget::errorOccurred, this, [this](const QString &error) {
+        m_statusLabel->setText("Connection failed: " + error);
     });
-
     m_statusLabel->setText("Session created");
 }
 
@@ -278,7 +298,6 @@ void MainWindow::onExecuteCommand(const QString &cmd)
     auto *terminal = m_sessionManager->currentTerminal();
     if (terminal && terminal->isConnected()) {
         terminal->sendCommand(cmd);
-        CommandManager::instance()->addToHistory(cmd);
     } else {
         m_statusLabel->setText("No active session to send command to");
     }
@@ -288,8 +307,83 @@ void MainWindow::onDuplicateSession(TerminalWidget *terminal)
 {
     if (terminal) {
         SessionInfo info = terminal->sessionInfo();
+        const SessionInfo saved = CommandManager::instance()->getSessionById(info.id);
+        if (!info.id.isEmpty() && saved.id == info.id) {
+            info = CommandManager::instance()->cloneSession(info.id);
+            if (info.id.isEmpty()) {
+                return;
+            }
+        } else {
+            info.id.clear();
+        }
         m_sessionManager->createSession(info);
     }
+}
+
+void MainWindow::onConnectSession(const QString &id)
+{
+    const SessionInfo info = CommandManager::instance()->getSessionById(id);
+    if (info.id.isEmpty()) {
+        m_statusLabel->setText("Saved session not found");
+        return;
+    }
+    if (TerminalWidget *terminal = m_sessionManager->findTerminalBySessionId(id)) {
+        m_sessionManager->activateTerminal(terminal);
+        return;
+    }
+    m_sessionManager->createSession(info);
+}
+
+void MainWindow::onCloneSession(const QString &id)
+{
+    const SessionInfo info = CommandManager::instance()->cloneSession(id);
+    if (info.id.isEmpty()) {
+        m_statusLabel->setText("Saved session not found");
+        return;
+    }
+    m_sessionManager->createSession(info);
+}
+
+void MainWindow::onEditSession(const QString &id)
+{
+    const SessionInfo info = CommandManager::instance()->getSessionById(id);
+    if (info.id.isEmpty()) {
+        m_statusLabel->setText("Saved session not found");
+        return;
+    }
+    NewConnectionDialog dlg(this);
+    dlg.setSessionInfo(info);
+    if (dlg.exec() == QDialog::Accepted) {
+        const SessionInfo updated = dlg.sessionInfo();
+        if (CommandManager::instance()->updateSession(id, updated)) {
+            m_sessionManager->updateSessionInfo(id, updated);
+        } else {
+            m_statusLabel->setText("Saved session not found");
+        }
+    }
+}
+
+void MainWindow::onRemoveSession(const QString &id)
+{
+    const SessionInfo info = CommandManager::instance()->getSessionById(id);
+    if (info.id.isEmpty()) {
+        m_statusLabel->setText("Saved session not found");
+        return;
+    }
+    const QString label = info.name.isEmpty()
+        ? QString("%1@%2").arg(info.username, info.host) : info.name;
+    if (QMessageBox::question(this, "Delete Session",
+            QString("Delete saved session '%1'?").arg(label),
+            QMessageBox::Yes | QMessageBox::No) == QMessageBox::Yes) {
+        if (!CommandManager::instance()->removeSession(id)) {
+            m_statusLabel->setText("Saved session not found");
+        }
+    }
+}
+
+void MainWindow::onCloseListedSession(TerminalWidget *terminal)
+{
+    m_sessionManager->closeSession(terminal);
 }
 
 void MainWindow::toggleSftpPanel()

@@ -30,7 +30,10 @@ void NewConnectionDialog::setupUi()
     m_savedSessions->addItem("-- Select saved session --");
     auto sessions = CommandManager::instance()->getSessions();
     for (const auto &s : sessions) {
-        m_savedSessions->addItem(s.name);
+        const QString label = s.name.isEmpty()
+            ? QString("%1@%2").arg(s.username, s.host)
+            : s.name;
+        m_savedSessions->addItem(label, s.id);
     }
     savedLayout->addWidget(m_savedSessions);
     mainLayout->addLayout(savedLayout);
@@ -113,7 +116,8 @@ void NewConnectionDialog::setupUi()
             return;
         }
         SessionInfo info = sessionInfo();
-        CommandManager::instance()->addSession(info);
+        SessionInfo saved = CommandManager::instance()->saveSession(info);
+        setSessionInfo(saved);
         QMessageBox::information(this, "Saved", "Session saved successfully");
     });
     mainLayout->addWidget(buttons);
@@ -127,10 +131,8 @@ void NewConnectionDialog::setupUi()
     connect(m_browseKeyBtn, &QPushButton::clicked, this, &NewConnectionDialog::onBrowseKey);
     connect(m_savedSessions, QOverload<int>::of(&QComboBox::currentIndexChanged), [this](int idx) {
         if (idx > 0) {
-            auto sessions = CommandManager::instance()->getSessions();
-            if (idx - 1 < sessions.size()) {
-                setSessionInfo(sessions[idx - 1]);
-            }
+            const QString id = m_savedSessions->itemData(idx).toString();
+            setSessionInfo(CommandManager::instance()->getSessionById(id));
         }
     });
 
@@ -139,7 +141,8 @@ void NewConnectionDialog::setupUi()
 
 SessionInfo NewConnectionDialog::sessionInfo() const
 {
-    SessionInfo info;
+    SessionInfo info = m_originalInfo;
+    info.id = m_sessionId;
     info.name = m_nameEdit->text();
     info.host = m_hostEdit->text();
     info.port = m_portSpin->value();
@@ -152,6 +155,8 @@ SessionInfo NewConnectionDialog::sessionInfo() const
 
 void NewConnectionDialog::setSessionInfo(const SessionInfo &info)
 {
+    m_sessionId = info.id;
+    m_originalInfo = info;
     m_nameEdit->setText(info.name);
     m_hostEdit->setText(info.host);
     m_portSpin->setValue(info.port);

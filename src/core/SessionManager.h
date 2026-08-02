@@ -20,10 +20,14 @@ public:
     void closeSession(TerminalWidget *terminal);
     TerminalWidget* currentTerminal() const;
     QList<TerminalWidget*> allTerminals() const;
+    TerminalWidget* findTerminalBySessionId(const QString &id) const;
     int sessionCount() const;
 
     void reconnectSession(int tabIndex);
+    void reconnectSession(TerminalWidget *terminal);
     void renameSession(int tabIndex, const QString &name);
+    bool updateSessionInfo(const QString &id, const SessionInfo &info);
+    void activateTerminal(TerminalWidget *terminal);
 
 signals:
     void sessionCreated(TerminalWidget *terminal);

@@ -7,6 +7,7 @@
 #include <QLabel>
 #include <QTabWidget>
 #include <QListWidget>
+#include <QTimer>
 #include "core/CommandManager.h"
 
 class CommandPanel : public QWidget
@@ -25,6 +26,9 @@ private slots:
     void onEditCommand();
     void onRemoveCommand();
     void onRunCommand();
+    void onCommandItemClicked(QTreeWidgetItem *item, int column);
+    void onCommandItemDoubleClicked(QTreeWidgetItem *item, int column);
+    void onPendingCommandTimeout();
     void onHistoryItemClicked(QListWidgetItem *item);
     void onFilterChanged(const QString &text);
     void refreshCustomCommands();
@@ -32,6 +36,8 @@ private slots:
 
 private:
     void setupUi();
+    int commandIndexForItem(QTreeWidgetItem *item) const;
+    void runCommandItem(QTreeWidgetItem *item);
 
     QTabWidget *m_tabs;
 
@@ -41,6 +47,8 @@ private:
     QPushButton *m_editBtn;
     QPushButton *m_removeBtn;
     QPushButton *m_runBtn;
+    QTimer *m_pendingClickTimer;
+    QTreeWidgetItem *m_pendingCommandItem = nullptr;
 
     // History tab
     QListWidget *m_historyList;

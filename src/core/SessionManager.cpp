@@ -1,6 +1,8 @@
 #include "SessionManager.h"
 #include "terminal/TerminalWidget.h"
 #include "ssh/SshSession.h"
+#include <QTabBar>
+#include <QToolButton>
 
 SessionManager::SessionManager(QTabWidget *tabWidget, QObject *parent)
     : QObject(parent), m_tabWidget(tabWidget)
@@ -22,13 +24,21 @@ TerminalWidget* SessionManager::createSession(const SessionInfo &info)
         : info.name;
 
     int idx = m_tabWidget->addTab(terminal, label);
+    auto *closeButton = new QToolButton(m_tabWidget->tabBar());
+    closeButton->setText("x");
+    closeButton->setAutoRaise(true);
+    closeButton->setFixedSize(18, 18);
+    connect(closeButton, &QToolButton::clicked, this, [this, terminal]() {
+        closeSession(terminal);
+    });
+    m_tabWidget->tabBar()->setTabButton(idx, QTabBar::RightSide, closeButton);
     m_tabWidget->setCurrentIndex(idx);
-
-    // Connect SSH
-    terminal->connectToHost();
 
     emit sessionCreated(terminal);
     emit sessionListChanged();
+
+    // Connect after listeners have been attached to the new terminal.
+    terminal->connectToHost();
     return terminal;
 }
 
@@ -62,6 +72,19 @@ TerminalWidget* SessionManager::currentTerminal() const
     return qobject_cast<TerminalWidget*>(m_tabWidget->currentWidget());
 }
 
+TerminalWidget* SessionManager::findTerminalBySessionId(const QString &id) const
+{
+    if (id.isEmpty()) {
+        return nullptr;
+    }
+    for (TerminalWidget *terminal : allTerminals()) {
+        if (terminal->sessionInfo().id == id) {
+            return terminal;
+        }
+    }
+    return nullptr;
+}
+
 QList<TerminalWidget*> SessionManager::allTerminals() const
 {
     QList<TerminalWidget*> list;
@@ -79,11 +102,20 @@ int SessionManager::sessionCount() const
 
 void SessionManager::reconnectSession(int tabIndex)
 {
-    auto *terminal = qobject_cast<TerminalWidget*>(m_tabWidget->widget(tabIndex));
-    if (terminal) {
-        terminal->disconnectFromHost();
-        terminal->connectToHost();
+    if (tabIndex < 0 || tabIndex >= m_tabWidget->count()) {
+        return;
     }
+    auto *terminal = qobject_cast<TerminalWidget*>(m_tabWidget->widget(tabIndex));
+    reconnectSession(terminal);
+}
+
+void SessionManager::reconnectSession(TerminalWidget *terminal)
+{
+    if (!terminal || m_tabWidget->indexOf(terminal) < 0) {
+        return;
+    }
+    terminal->disconnectFromHost();
+    terminal->connectToHost();
 }
 
 void SessionManager::renameSession(int tabIndex, const QString &name)
@@ -91,6 +123,51 @@ void SessionManager::renameSession(int tabIndex, const QString &name)
     if (tabIndex >= 0 && tabIndex < m_tabWidget->count()) {
         m_tabWidget->setTabText(tabIndex, name);
         emit sessionListChanged();
+    }
+}
+
+bool SessionManager::updateSessionInfo(const QString &id, const SessionInfo &info)
+{
+    TerminalWidget *terminal = findTerminalBySessionId(id);
+    if (!terminal) {
+        return false;
+    }
+
+    SessionInfo updated = info;
+    updated.id = id;
+    if (terminal->sessionInfo().name == updated.name &&
+        terminal->sessionInfo().host == updated.host &&
+        terminal->sessionInfo().port == updated.port &&
+        terminal->sessionInfo().username == updated.username &&
+        terminal->sessionInfo().password == updated.password &&
+        terminal->sessionInfo().keyFile == updated.keyFile &&
+        terminal->sessionInfo().useKeyAuth == updated.useKeyAuth &&
+        terminal->sessionInfo().startupCommands == updated.startupCommands &&
+        terminal->sessionInfo().fontSize == updated.fontSize &&
+        terminal->sessionInfo().fontFamily == updated.fontFamily) {
+        return false;
+    }
+
+    terminal->setSessionInfo(updated);
+    const int index = m_tabWidget->indexOf(terminal);
+    if (index >= 0) {
+        const QString label = updated.name.isEmpty()
+            ? QString("%1@%2").arg(updated.username, updated.host)
+            : updated.name;
+        m_tabWidget->setTabText(index, label);
+    }
+    emit sessionListChanged();
+    return true;
+}
+
+void SessionManager::activateTerminal(TerminalWidget *terminal)
+{
+    if (!terminal) {
+        return;
+    }
+    const int index = m_tabWidget->indexOf(terminal);
+    if (index >= 0) {
+        m_tabWidget->setCurrentIndex(index);
     }
 }
 

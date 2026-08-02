@@ -111,9 +111,23 @@ QTabBar::tab:hover:!selected {
     color: #cccccc;
 }
 
-QTabBar::close-button {
-    image: none;
-    subcontrol-position: right;
+QTabBar QToolButton {
+    background-color: transparent;
+    color: #aaaaaa;
+    border: none;
+    border-radius: 3px;
+    padding: 0px;
+    min-width: 0px;
+}
+
+QTabBar QToolButton:hover {
+    background-color: #094771;
+    color: #ffffff;
+}
+
+QTabBar QToolButton:pressed {
+    background-color: #0058a3;
+    color: #ffffff;
 }
 
 /* Splitter */

@@ -4,10 +4,13 @@
 #include <QInputDialog>
 #include <QMessageBox>
 #include <QHeaderView>
+#include <QApplication>
 
 CommandPanel::CommandPanel(QWidget *parent)
     : QWidget(parent)
 {
+    m_pendingClickTimer = new QTimer(this);
+    m_pendingClickTimer->setSingleShot(true);
     setupUi();
 
     connect(CommandManager::instance(), &CommandManager::customCommandsChanged,
@@ -112,9 +115,12 @@ void CommandPanel::setupUi()
     connect(m_editBtn, &QPushButton::clicked, this, &CommandPanel::onEditCommand);
     connect(m_removeBtn, &QPushButton::clicked, this, &CommandPanel::onRemoveCommand);
     connect(m_runBtn, &QPushButton::clicked, this, &CommandPanel::onRunCommand);
-    connect(m_cmdTree, &QTreeWidget::itemDoubleClicked, [this](QTreeWidgetItem *, int) {
-        onRunCommand();
-    });
+    connect(m_cmdTree, &QTreeWidget::itemClicked,
+            this, &CommandPanel::onCommandItemClicked);
+    connect(m_cmdTree, &QTreeWidget::itemDoubleClicked,
+            this, &CommandPanel::onCommandItemDoubleClicked);
+    connect(m_pendingClickTimer, &QTimer::timeout,
+            this, &CommandPanel::onPendingCommandTimeout);
     connect(m_historyList, &QListWidget::itemDoubleClicked, this, &CommandPanel::onHistoryItemClicked);
     connect(m_filterEdit, &QLineEdit::textChanged, this, &CommandPanel::onFilterChanged);
     connect(m_clearHistoryBtn, &QPushButton::clicked, [this]() {
@@ -145,13 +151,10 @@ void CommandPanel::onAddCommand()
 void CommandPanel::onEditCommand()
 {
     auto *item = m_cmdTree->currentItem();
-    if (!item) return;
-
-    int idx = m_cmdTree->indexOfTopLevelItem(item);
+    const int idx = commandIndexForItem(item);
     if (idx < 0) return;
 
-    auto cmds = CommandManager::instance()->getCustomCommands();
-    if (idx >= cmds.size()) return;
+    const auto cmds = CommandManager::instance()->getCustomCommands();
 
     CustomCommand cc = cmds[idx];
 
@@ -173,9 +176,9 @@ void CommandPanel::onEditCommand()
 void CommandPanel::onRemoveCommand()
 {
     auto *item = m_cmdTree->currentItem();
-    if (!item) return;
+    const int idx = commandIndexForItem(item);
+    if (idx < 0) return;
 
-    int idx = m_cmdTree->indexOfTopLevelItem(item);
     if (QMessageBox::question(this, "Remove", "Remove this command?") == QMessageBox::Yes) {
         CommandManager::instance()->removeCustomCommand(idx);
     }
@@ -183,13 +186,56 @@ void CommandPanel::onRemoveCommand()
 
 void CommandPanel::onRunCommand()
 {
-    auto *item = m_cmdTree->currentItem();
-    if (!item) return;
+    m_pendingClickTimer->stop();
+    m_pendingCommandItem = nullptr;
+    runCommandItem(m_cmdTree->currentItem());
+}
 
-    int idx = m_cmdTree->indexOfTopLevelItem(item);
-    auto cmds = CommandManager::instance()->getCustomCommands();
-    if (idx >= 0 && idx < cmds.size()) {
-        emit executeCommand(cmds[idx].command);
+void CommandPanel::onCommandItemClicked(QTreeWidgetItem *item, int)
+{
+    m_pendingClickTimer->stop();
+    m_pendingCommandItem = nullptr;
+
+    if (commandIndexForItem(item) < 0) {
+        return;
+    }
+
+    m_pendingCommandItem = item;
+    m_pendingClickTimer->start(QApplication::doubleClickInterval());
+}
+
+void CommandPanel::onCommandItemDoubleClicked(QTreeWidgetItem *item, int)
+{
+    m_pendingClickTimer->stop();
+    m_pendingCommandItem = nullptr;
+    runCommandItem(item);
+}
+
+void CommandPanel::onPendingCommandTimeout()
+{
+    QTreeWidgetItem *item = m_pendingCommandItem;
+    m_pendingCommandItem = nullptr;
+    runCommandItem(item);
+}
+
+int CommandPanel::commandIndexForItem(QTreeWidgetItem *item) const
+{
+    if (!item || !item->parent()) {
+        return -1;
+    }
+
+    const QVariant value = item->data(0, Qt::UserRole);
+    bool ok = false;
+    const int index = value.toInt(&ok);
+    const auto commands = CommandManager::instance()->getCustomCommands();
+    return ok && index >= 0 && index < commands.size() ? index : -1;
+}
+
+void CommandPanel::runCommandItem(QTreeWidgetItem *item)
+{
+    const int index = commandIndexForItem(item);
+    if (index >= 0) {
+        emit executeCommand(CommandManager::instance()->getCustomCommands()[index].command);
     }
 }
 
@@ -209,8 +255,10 @@ void CommandPanel::onFilterChanged(const QString &text)
 
 void CommandPanel::refreshCustomCommands()
 {
+    m_pendingClickTimer->stop();
+    m_pendingCommandItem = nullptr;
     m_cmdTree->clear();
-    auto cmds = CommandManager::instance()->getCustomCommands();
+    const auto cmds = CommandManager::instance()->getCustomCommands();
 
     // Group by category
     QStringList categories = CommandManager::instance()->getCategories();
@@ -221,12 +269,14 @@ void CommandPanel::refreshCustomCommands()
         catItem->setText(0, cat);
         catItem->setExpanded(true);
 
-        for (const auto &cmd : cmds) {
+        for (int i = 0; i < cmds.size(); ++i) {
+            const auto &cmd = cmds[i];
             if (cmd.category == cat || (cat == "General" && cmd.category.isEmpty())) {
                 auto *cmdItem = new QTreeWidgetItem(catItem);
                 cmdItem->setText(0, cmd.name);
                 cmdItem->setText(1, cmd.command);
                 cmdItem->setToolTip(1, cmd.command);
+                cmdItem->setData(0, Qt::UserRole, i);
             }
         }
     }

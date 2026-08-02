@@ -16,6 +16,7 @@ struct CustomCommand {
 
 // Represents a saved session
 struct SessionInfo {
+    QString id;
     QString name;
     QString host;
     int port = 22;
@@ -51,8 +52,11 @@ public:
 
     // Saved sessions
     void addSession(const SessionInfo &session);
-    void removeSession(const QString &name);
-    void updateSession(const QString &oldName, const SessionInfo &session);
+    SessionInfo saveSession(SessionInfo session);
+    bool removeSession(const QString &id);
+    bool updateSession(const QString &id, SessionInfo session);
+    SessionInfo getSessionById(const QString &id) const;
+    SessionInfo cloneSession(const QString &id);
     QList<SessionInfo> getSessions() const;
     SessionInfo getSession(const QString &name) const;
 

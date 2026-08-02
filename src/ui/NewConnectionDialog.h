@@ -32,4 +32,6 @@ private:
     QLineEdit *m_keyFileEdit;
     QPushButton *m_browseKeyBtn;
     QComboBox *m_savedSessions;
+    QString m_sessionId;
+    SessionInfo m_originalInfo;
 };
