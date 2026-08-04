@@ -170,7 +170,12 @@ void SshSession::connectToHost(const QString &host, int port, const QString &use
     QString portStr = QString::number(port);
     int rc = getaddrinfo(host.toUtf8().constData(), portStr.toUtf8().constData(), &hints, &res);
     if (rc != 0 || !res) {
-        failConnection(QString("Cannot resolve host %1: %2").arg(host, QString::fromLocal8Bit(gai_strerror(rc))));
+#ifdef Q_OS_WIN
+        QString error = QString::fromWCharArray(gai_strerror(rc));
+#else
+        QString error = QString::fromLocal8Bit(gai_strerror(rc));
+#endif
+        failConnection(QString("Cannot resolve host %1: %2").arg(host, error));
         return;
     }
 
